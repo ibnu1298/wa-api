@@ -1,3 +1,37 @@
+const { google } = require("googleapis");
+
+const auth = new google.auth.GoogleAuth({
+  credentials: JSON.parse(process.env.GOOGLE_CREDENTIALS),
+  scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
+});
+
+const sheets = google.sheets({ version: "v4", auth });
+
+const SPREADSHEET_ID = process.env.SPREADSHEET_ID;
+
+async function isUserAllowed(number) {
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId: SPREADSHEET_ID,
+    range: "Data-User!B2:B",
+  });
+
+  const rows = res.data.values || [];
+
+  // flatten jadi array nomor
+  const allowedNumbers = rows.map((r) => r[0]);
+
+  return allowedNumbers.includes(number);
+}
+
+async function getMonthlyBudget() {
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId: SPREADSHEET_ID,
+    range: "Data-User!C2",
+  });
+
+  return Number(res.data.values?.[0]?.[0] || 0);
+}
+
 function extractNumber(jid) {
   return jid.split("@")[0];
 }
@@ -42,4 +76,6 @@ module.exports = {
   getSheetName,
   getSheetIdByName,
   hexToRgb,
+  isUserAllowed,
+  getMonthlyBudget,
 };
