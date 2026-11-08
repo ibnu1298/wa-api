@@ -13,8 +13,6 @@ const QRCode = require("qrcode-terminal");
 const multer = require("multer");
 const fs = require("fs");
 
-const { registerWhatsAppHandler } = require("./src/whatsapp/whatsapp.handler");
-
 const app = express();
 app.use(express.json());
 
@@ -62,9 +60,6 @@ async function startWhatsApp() {
       if (shouldReconnect) startWhatsApp();
     }
   });
-
-  // 🔥 REGISTER HANDLER DI SINI
-  registerWhatsAppHandler(sock);
 }
 
 startWhatsApp();
