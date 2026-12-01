@@ -7,7 +7,6 @@ const {
   DisconnectReason,
   fetchLatestBaileysVersion,
 } = require("@whiskeysockets/baileys");
-
 const P = require("pino");
 const QRCode = require("qrcode-terminal");
 const multer = require("multer");
@@ -26,12 +25,17 @@ const upload = multer({
 
 async function startWhatsApp() {
   const { state, saveCreds } = await useMultiFileAuthState("session");
-  const { version } = await fetchLatestBaileysVersion();
+
+  // Gunakan versi manual untuk pengujian
+  const version = [2, 3000, 1054953954];
+
+  console.log("WhatsApp Web Version:", version);
 
   sock = makeWASocket({
     version,
     logger: P({ level: "silent" }),
     auth: state,
+    browser: ["Windows", "Chrome", "120.0.0"],
   });
 
   sock.ev.on("creds.update", saveCreds);
@@ -44,20 +48,33 @@ async function startWhatsApp() {
       QRCode.generate(qr, { small: true });
     }
 
+    if (connection === "connecting") {
+      console.log("🔄 Connecting to WhatsApp...");
+    }
+
     if (connection === "open") {
       console.log("✅ WhatsApp Connected");
       isReady = true;
     }
 
     if (connection === "close") {
-      const shouldReconnect =
-        lastDisconnect?.error?.output?.statusCode !==
-        DisconnectReason.loggedOut;
-
       isReady = false;
-      console.log("Koneksi terputus.");
 
-      if (shouldReconnect) startWhatsApp();
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+
+      console.log("❌ Koneksi terputus.");
+      console.log("Status Code:", statusCode);
+      console.log("Error:", lastDisconnect?.error);
+
+      if (statusCode !== DisconnectReason.loggedOut) {
+        console.log("🔄 Reconnecting in 10 seconds...");
+
+        setTimeout(() => {
+          startWhatsApp();
+        }, 10000);
+      } else {
+        console.log("⚠️ WhatsApp logged out. Scan QR ulang.");
+      }
     }
   });
 }
