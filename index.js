@@ -8,7 +8,8 @@ const {
   fetchLatestBaileysVersion,
 } = require("@whiskeysockets/baileys");
 const P = require("pino");
-const QRCode = require("qrcode-terminal");
+const QRCodeTerminal = require("qrcode-terminal");
+const QRCode = require("qrcode");
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
@@ -21,6 +22,9 @@ let sock;
 let isReady = false;
 let isResetting = false;
 let reconnectTimer = null;
+let latestQr = null;
+let latestQrImage = null;
+let connectionStatus = "connecting";
 
 const upload = multer({
   dest: "uploads/",
@@ -74,23 +78,41 @@ async function startWhatsApp() {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
+      latestQr = qr;
+      connectionStatus = "qr";
+
+      try {
+        latestQrImage = await QRCode.toDataURL(qr);
+      } catch (qrErr) {
+        console.error("Gagal generate QR image:", qrErr);
+        latestQrImage = null;
+      }
+
       console.log("Scan QR ini:");
-      QRCode.generate(qr, { small: true });
+      QRCodeTerminal.generate(qr, { small: true });
     }
 
     if (connection === "connecting") {
+      connectionStatus = "connecting";
       console.log("🔄 Connecting to WhatsApp...");
     }
 
     if (connection === "open") {
       console.log("✅ WhatsApp Connected");
       isReady = true;
+      connectionStatus = "connected";
+      latestQr = null;
+      latestQrImage = null;
     }
 
     if (connection === "close") {
       isReady = false;
+      latestQr = null;
+      latestQrImage = null;
 
       const statusCode = lastDisconnect?.error?.output?.statusCode;
+      connectionStatus =
+        statusCode === DisconnectReason.loggedOut ? "logged_out" : "disconnected";
 
       console.log("❌ Koneksi terputus.");
       console.log("Status Code:", statusCode);
@@ -222,6 +244,52 @@ app.post("/send-file", upload.single("file"), async (req, res) => {
   }
 });
 
+// ambil QR untuk ditampilkan di UI
+app.get("/qr", async (req, res) => {
+  if (isReady) {
+    return res.json({
+      success: true,
+      status: "connected",
+      message: "WhatsApp sudah terhubung",
+      qr: null,
+      qrImage: null,
+    });
+  }
+
+  if (!latestQr) {
+    return res.json({
+      success: true,
+      status: connectionStatus,
+      message: "QR belum tersedia, silakan coba beberapa saat lagi",
+      qr: null,
+      qrImage: null,
+    });
+  }
+
+  if (req.query.format === "image") {
+    try {
+      const pngBuffer = await QRCode.toBuffer(latestQr, { type: "png" });
+      res.setHeader("Content-Type", "image/png");
+      res.setHeader("Cache-Control", "no-store");
+      return res.send(pngBuffer);
+    } catch (err) {
+      console.error("Gagal render PNG QR:", err);
+      return res.status(500).json({
+        success: false,
+        message: "Gagal generate gambar QR",
+      });
+    }
+  }
+
+  return res.json({
+    success: true,
+    status: "qr",
+    message: "Silakan scan QR code",
+    qr: latestQr,
+    qrImage: latestQrImage,
+  });
+});
+
 // reset session & scan QR ulang
 app.post("/reset-session", async (req, res) => {
   if (isResetting) {
@@ -234,6 +302,9 @@ app.post("/reset-session", async (req, res) => {
   isResetting = true;
   const wasReady = isReady;
   isReady = false;
+  latestQr = null;
+  latestQrImage = null;
+  connectionStatus = "connecting";
 
   try {
     if (reconnectTimer) {
