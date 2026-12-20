@@ -12,6 +12,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@scalar/express-api-reference": "^0.8.48",
     "@whiskeysockets/baileys": "^6.7.18",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",

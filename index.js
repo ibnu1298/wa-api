@@ -13,6 +13,7 @@ const QRCode = require("qrcode");
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
+const openApiSpec = require("./src/docs/openapi");
 
 const app = express();
 app.use(express.json());
@@ -133,6 +134,31 @@ async function startWhatsApp() {
 }
 
 startWhatsApp();
+
+// ================= DOCS (SCALAR) =================
+
+app.get("/openapi.json", (req, res) => {
+  res.json(openApiSpec);
+});
+
+let scalarHandlerPromise = null;
+app.use("/docs", async (req, res, next) => {
+  try {
+    if (!scalarHandlerPromise) {
+      scalarHandlerPromise = import("@scalar/express-api-reference").then(
+        ({ apiReference }) =>
+          apiReference({
+            url: "/openapi.json",
+            theme: "purple",
+          })
+      );
+    }
+    const handler = await scalarHandlerPromise;
+    return handler(req, res, next);
+  } catch (err) {
+    return next(err);
+  }
+});
 
 // ================= API =================
 
@@ -366,4 +392,5 @@ const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log("Server jalan di port", PORT);
+  console.log(`Dokumentasi Scalar: http://localhost:${PORT}/docs`);
 });
