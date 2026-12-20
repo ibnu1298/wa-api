@@ -11,36 +11,66 @@ const P = require("pino");
 const QRCode = require("qrcode-terminal");
 const multer = require("multer");
 const fs = require("fs");
+const path = require("path");
 
 const app = express();
 app.use(express.json());
 
+const SESSION_DIR = path.join(__dirname, "session");
 let sock;
 let isReady = false;
+let isResetting = false;
+let reconnectTimer = null;
 
 const upload = multer({
   dest: "uploads/",
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
+async function clearSessionFolder() {
+  if (!fs.existsSync(SESSION_DIR)) return;
+
+  const entries = await fs.promises.readdir(SESSION_DIR);
+  await Promise.all(
+    entries.map((entry) =>
+      fs.promises.rm(path.join(SESSION_DIR, entry), {
+        recursive: true,
+        force: true,
+      })
+    )
+  );
+}
+
 async function startWhatsApp() {
-  const { state, saveCreds } = await useMultiFileAuthState("session");
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
 
   // Gunakan versi manual untuk pengujian
   const version = [2, 3000, 1054953954];
 
   console.log("WhatsApp Web Version:", version);
 
-  sock = makeWASocket({
+  const currentSock = makeWASocket({
     version,
     logger: P({ level: "silent" }),
     auth: state,
     browser: ["Windows", "Chrome", "120.0.0"],
   });
 
-  sock.ev.on("creds.update", saveCreds);
+  sock = currentSock;
 
-  sock.ev.on("connection.update", async (update) => {
+  currentSock.ev.on("creds.update", () => {
+    if (currentSock !== sock || isResetting) return;
+    return saveCreds();
+  });
+
+  currentSock.ev.on("connection.update", async (update) => {
+    if (currentSock !== sock || isResetting) return;
+
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
@@ -69,7 +99,8 @@ async function startWhatsApp() {
       if (statusCode !== DisconnectReason.loggedOut) {
         console.log("🔄 Reconnecting in 10 seconds...");
 
-        setTimeout(() => {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
           startWhatsApp();
         }, 10000);
       } else {
@@ -188,6 +219,75 @@ app.post("/send-file", upload.single("file"), async (req, res) => {
     if (file && fs.existsSync(file.path)) {
       fs.unlinkSync(file.path);
     }
+  }
+});
+
+// reset session & scan QR ulang
+app.post("/reset-session", async (req, res) => {
+  if (isResetting) {
+    return res.status(409).json({
+      success: false,
+      message: "Proses reset session sedang berjalan",
+    });
+  }
+
+  isResetting = true;
+  const wasReady = isReady;
+  isReady = false;
+
+  try {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+
+    if (sock) {
+      const oldSock = sock;
+      sock = null;
+
+      oldSock.ev.removeAllListeners("creds.update");
+      oldSock.ev.removeAllListeners("connection.update");
+
+      if (wasReady) {
+        try {
+          await Promise.race([
+            oldSock.logout(),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error("Logout timeout")), 5000)
+            ),
+          ]);
+        } catch (logoutErr) {
+          console.log(
+            "Logout skipped/failed (lanjut tutup koneksi):",
+            logoutErr?.message || logoutErr
+          );
+        }
+      }
+
+      try {
+        oldSock.end(undefined);
+      } catch (endErr) {
+        console.log("End socket warning:", endErr?.message || endErr);
+      }
+    }
+
+    await clearSessionFolder();
+    console.log("🗑️ Isi folder session berhasil dihapus.");
+
+    isResetting = false;
+    await startWhatsApp();
+
+    return res.json({
+      success: true,
+      message: "Session berhasil direset. Silakan scan QR ulang di terminal.",
+    });
+  } catch (err) {
+    isResetting = false;
+    console.error("Gagal reset session:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Gagal reset session",
+    });
   }
 });
 
