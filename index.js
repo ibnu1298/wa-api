@@ -5,7 +5,6 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion,
 } = require("@whiskeysockets/baileys");
 const P = require("pino");
 const QRCodeTerminal = require("qrcode-terminal");
@@ -14,11 +13,19 @@ const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
 const openApiSpec = require("./src/docs/openapi");
+const {
+  usePostgresAuthState,
+  clearPostgresAuthState,
+} = require("./src/auth/usePostgresAuthState");
 
 const app = express();
 app.use(express.json());
 
-const SESSION_DIR = path.join(__dirname, "session");
+const DATABASE_URL = process.env.DATABASE_URL?.trim() || "";
+const SESSION_ID = process.env.SESSION_ID?.trim() || "default";
+const SESSION_DIR = process.env.SESSION_DIR
+  ? path.resolve(process.env.SESSION_DIR)
+  : path.join(__dirname, "session");
 let sock;
 let isReady = false;
 let isResetting = false;
@@ -46,13 +53,45 @@ async function clearSessionFolder() {
   );
 }
 
+async function loadAuthState() {
+  if (DATABASE_URL) {
+    console.log(`🗄️ Menggunakan PostgreSQL auth state (session: ${SESSION_ID})`);
+    return usePostgresAuthState(DATABASE_URL, SESSION_ID);
+  }
+
+  console.log(`📁 Menggunakan file auth state lokal (${SESSION_DIR})`);
+  return useMultiFileAuthState(SESSION_DIR);
+}
+
+async function clearAuthState() {
+  if (DATABASE_URL) {
+    await clearPostgresAuthState(DATABASE_URL, SESSION_ID);
+    return;
+  }
+
+  await clearSessionFolder();
+}
+
 async function startWhatsApp() {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
 
-  const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+  let state;
+  let saveCreds;
+  try {
+    ({ state, saveCreds } = await loadAuthState());
+  } catch (err) {
+    connectionStatus = "disconnected";
+    console.error("❌ Gagal memuat auth state:", err?.message || err);
+    console.log("🔄 Mencoba lagi dalam 10 detik...");
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      startWhatsApp();
+    }, 10000);
+    return;
+  }
 
   // Gunakan versi manual untuk pengujian
   const version = [2, 3000, 1054953954];
@@ -368,15 +407,19 @@ app.post("/reset-session", async (req, res) => {
       }
     }
 
-    await clearSessionFolder();
-    console.log("🗑️ Isi folder session berhasil dihapus.");
+    await clearAuthState();
+    console.log(
+      DATABASE_URL
+        ? "🗑️ Session di PostgreSQL berhasil dihapus."
+        : "🗑️ Isi folder session berhasil dihapus."
+    );
 
     isResetting = false;
     await startWhatsApp();
 
     return res.json({
       success: true,
-      message: "Session berhasil direset. Silakan scan QR ulang di terminal.",
+      message: "Session berhasil direset. Silakan scan QR ulang di terminal atau endpoint /qr.",
     });
   } catch (err) {
     isResetting = false;

@@ -40,8 +40,23 @@ REST API service untuk mengirim pesan WhatsApp (teks & file/dokumen), mengambil 
 3. **Buat file `.env`** di root proyek (opsional):
    ```env
    PORT=3000
+   # Isi DATABASE_URL agar session tersimpan permanen di PostgreSQL (disarankan untuk Railway/Render/cloud)
+   # DATABASE_URL=postgresql://user:password@host:5432/database
+   # SESSION_ID=default
    ```
    > Jika `PORT` tidak diatur, server akan berjalan di port `3000`.
+   > Jika `DATABASE_URL` tidak diatur, session otomatis disimpan di folder lokal `session/`.
+
+## Deploy di Railway dengan Session Permanen (PostgreSQL)
+
+Agar tidak perlu scan QR ulang saat service dimatikan/dinyalakan atau redeploy di Railway:
+
+1. Di project Railway yang sama, klik **+ New** → **Database** → **Add PostgreSQL**.
+2. Buka service **WA API** → tab **Variables** → tambahkan variable:
+   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (reference ke service PostgreSQL Railway).
+   - `SESSION_ID` = `default` *(opsional)*.
+3. Redeploy service WA API. Tabel `wa_auth_state` akan otomatis dibuat saat server jalan.
+4. Scan QR **sekali saja** lewat terminal/logs atau `GET /qr`. Setelah itu server bebas di-off/on tanpa scan ulang.
 
 4. **Jalankan server:**
    ```bash
@@ -207,6 +222,8 @@ curl -X POST http://localhost:3000/reset-session
 .
 ├── index.js               # Entry point server Express & client WhatsApp (Baileys)
 ├── src/
+│   ├── auth/
+│   │   └── usePostgresAuthState.js # Penyimpanan session Baileys di PostgreSQL
 │   └── docs/
 │       └── openapi.js     # Spesifikasi OpenAPI 3.1 untuk Scalar
 ├── session/               # Penyimpanan kredensial sesi WhatsApp (multi-file auth state)
