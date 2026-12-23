@@ -166,7 +166,29 @@ async function startWhatsApp() {
           startWhatsApp();
         }, 10000);
       } else {
-        console.log("⚠️ WhatsApp logged out. Scan QR ulang.");
+        console.log("⚠️ WhatsApp logged out. Menghapus session lama & menyiapkan QR baru...");
+        isResetting = true;
+        sock = null;
+        currentSock.ev.removeAllListeners("creds.update");
+        currentSock.ev.removeAllListeners("connection.update");
+
+        try {
+          await clearAuthState();
+          console.log(
+            DATABASE_URL
+              ? "🗑️ Session lama di PostgreSQL berhasil dihapus."
+              : "🗑️ Isi folder session lama berhasil dihapus."
+          );
+        } catch (clearErr) {
+          console.error("Gagal menghapus session lama:", clearErr?.message || clearErr);
+        } finally {
+          isResetting = false;
+        }
+
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          startWhatsApp();
+        }, 3000);
       }
     }
   });
